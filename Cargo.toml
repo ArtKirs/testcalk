@@ -1,0 +1,7 @@
+[package]
+name = "calk"
+version = "0.1.0"
+edition = "2021"
+description = "Минималистичный калькулятор — полигон для тестирования KASAB-HITL"
+
+[dependencies]
