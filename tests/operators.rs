@@ -159,3 +159,53 @@ fn cli_without_arguments_fails() {
     assert_eq!(stdout, "");
     assert!(stderr.contains("usage"), "stderr: {stderr}");
 }
+
+/// Контракт CLI: лишний аргумент — та же ошибка использования (`calk` принимает ровно один).
+#[test]
+fn cli_with_extra_argument_fails() {
+    let (stdout, stderr, code) = run(&["5 % 2", "лишний"]);
+    assert_eq!(code, calk::USAGE_EXIT_CODE as i32);
+    assert_ne!(code, 0);
+    assert_eq!(stdout, "");
+    assert!(stderr.contains("usage"), "stderr: {stderr}");
+    assert!(stderr.contains("лишний"), "stderr: {stderr}");
+}
+
+/// Контракт CLI: нулевой результат — не ошибка; «ноль» в экране не маскируется кодом возврата.
+#[test]
+fn cli_zero_result_is_success() {
+    let (stdout, stderr, code) = run(&["0 % 7"]);
+    assert_eq!(code, 0);
+    assert_eq!(stdout, "0");
+    assert_eq!(stderr, "");
+
+    let (stdout, _, code) = run(&["0 ^ 5"]);
+    assert_eq!(code, 0);
+    assert_eq!(stdout, "0");
+}
+
+/// Индикатор из дизайн-плана: код возврата процесса совпадает с [`calk::CalcError::exit_code`]
+/// класса ошибки — скрипты различают причины (`% 0`, `^ -n`, синтаксис, переполнение, …)
+/// без парсинга текста, и ни одна ошибка не возвращает ноль.
+#[test]
+fn cli_exit_code_matches_error_class() {
+    for input in [
+        "",
+        "1.5 ^ 2",
+        "1 %",
+        "1 ^",
+        "% 2",
+        "^ 2",
+        "6 / 0",
+        "7 % 0",
+        "5 ^ -1",
+        "2 ^ 1000",
+    ] {
+        let (_, stderr, code) = run(&[input]);
+        let expected = evaluate(input)
+            .expect_err("ожидалась ошибка")
+            .exit_code() as i32;
+        assert_ne!(code, 0, "для {input:?}");
+        assert_eq!(code, expected, "для {input:?} (stderr: {stderr})");
+    }
+}
