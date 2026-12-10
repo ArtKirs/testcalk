@@ -7,7 +7,10 @@
 //! * `/` — деление с усечением к нулю (`-7 / 2 == -3`);
 //! * `%` — остаток по направлению к нулю: `r = a - b * trunc(a / b)`, знак совпадает со
 //!   знаком делимого (`-7 % 2 == -1`, `7 % -2 == 1`);
-//! * `^` — только неотрицательный целой показатель; конвенция `0 ^ 0 == 1`.
+//! * `^` и синонимичная запись `**` — только неотрицательный целый показатель;
+//!   конвенция `0 ^ 0 == 1` (`0 ** 0 == 1`);
+//! * числовые литералы с подчёркиванием (`1_000`) нормализуются лексером в обычное целое
+//!   до вычисления, семантика операций не зависит от записи.
 
 use crate::ast::{BinOp, Expr, UnaryOp};
 use crate::error::CalcError;
@@ -167,6 +170,84 @@ mod tests {
         assert_eq!(eval_str("(5 % 3) ^ 3 + 1"), Ok(9));
         assert_eq!(eval_str("2 ^ (1 + 2)"), Ok(8));
         assert_eq!(eval_str("-(-4) % 3"), Ok(1));
+    }
+
+    /// F-01/AC-01/AC-02: целые литералы с подчёркиванием вычисляются как обычные числа.
+    #[test]
+    fn underscore_literals_evaluate() {
+        assert_eq!(eval_str("1_000"), Ok(1000));
+        assert_eq!(eval_str("100_000"), Ok(100000));
+        assert_eq!(eval_str("12_345_678"), Ok(12345678));
+        assert_eq!(eval_str("1_000 + 1"), Ok(1001));
+        assert_eq!(eval_str("1_0 * 1_0"), Ok(100));
+        assert_eq!(eval_str("2_0 - 3"), Ok(17));
+        assert_eq!(eval_str("1__000 % 2").unwrap_err(), CalcError::InvalidNumber("1__000".to_owned()));
+    }
+
+    /// F-02/AC-03/AC-04: `**` возводит левый операнд в правый.
+    #[test]
+    fn double_star_power_cases() {
+        assert_eq!(eval_str("2**10"), Ok(1024));
+        assert_eq!(eval_str("3**2"), Ok(9));
+        assert_eq!(eval_str("2 ** 3"), Ok(8));
+        assert_eq!(eval_str("5**0"), Ok(1));
+        assert_eq!(eval_str("0**5"), Ok(0));
+        assert_eq!(eval_str("0**0"), Ok(1));
+        assert_eq!(eval_str("10**3"), Ok(1000));
+    }
+
+    /// F-07: приоритет и ассоциативность `**` совпадают с `^`.
+    #[test]
+    fn double_star_precedence_values() {
+        assert_eq!(eval_str("2 + 3**2"), Ok(11));
+        assert_eq!(eval_str("2 * 3**2"), Ok(18));
+        assert_eq!(eval_str("2**3**2"), Ok(512));
+        assert_eq!(eval_str("2**2 % 3"), Ok(1));
+        assert_eq!(eval_str("1 + 2 * 3**2 % 5"), Ok(4));
+        assert_eq!(eval_str("(1_0 ** 2) - 25"), Ok(75));
+    }
+
+    /// F-08 (незакрытое требование): поведение `**` с отрицательными операндами
+    /// зеркально `^` (унарный минус слабее, отрицательный показатель — ошибка).
+    #[test]
+    fn double_star_negative_operands_match_power() {
+        assert_eq!(eval_str("(-2)**2"), Ok(4));
+        assert_eq!(eval_str("(-2)**3"), Ok(-8));
+        assert_eq!(eval_str("-2**2"), Ok(-4));
+        assert_eq!(eval_str("2**-1").unwrap_err(), CalcError::NegativeExponent(-1));
+        assert_eq!(eval_str("2**63").unwrap_err(), CalcError::Overflow);
+        assert_eq!(eval_str("2**1000").unwrap_err(), CalcError::Overflow);
+    }
+
+    /// Спорные (AC-11) дробные операнды `**` остаются ошибкой невалидного числа.
+    #[test]
+    fn double_star_rejects_real_operands_as_invalid_number() {
+        assert!(matches!(eval_str("2**0.5"), Err(CalcError::InvalidNumber(_))));
+        assert!(matches!(eval_str("0.5**2"), Err(CalcError::InvalidNumber(_))));
+    }
+
+    /// Ошибки синтаксиса для незавершённых `**` и невалидных подчёркиваний.
+    #[test]
+    fn new_syntax_errors_are_reported() {
+        for input in ["2**", "**2", "_1", "1_", "1__000"] {
+            let error = eval_str(input).expect_err("ожидалась ошибка для {input:?}");
+            assert_ne!(error.exit_code(), 0, "для {input:?}");
+        }
+        assert!(matches!(eval_str("2**"), Err(CalcError::Syntax(_))));
+        assert!(matches!(eval_str("**2"), Err(CalcError::Syntax(_))));
+        assert!(matches!(eval_str("_1"), Err(CalcError::InvalidNumber(_))));
+        assert!(matches!(eval_str("1_"), Err(CalcError::InvalidNumber(_))));
+        assert!(matches!(eval_str("1__000"), Err(CalcError::InvalidNumber(_))));
+    }
+
+    /// F-03/AC-05: старые выражения сохраняют результаты.
+    #[test]
+    fn legacy_expressions_unchanged_by_underscore_and_double_star() {
+        assert_eq!(eval_str("1000"), Ok(1000));
+        assert_eq!(eval_str("2 * 5"), Ok(10));
+        assert_eq!(eval_str("10 - 3"), Ok(7));
+        assert_eq!(eval_str("100 / 2"), Ok(50));
+        assert_eq!(eval_str("2 ^ 10"), Ok(1024));
     }
 
     /// Старые ошибки сохранены: пустая схема и невалидные числа ведут себя как раньше

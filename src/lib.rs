@@ -2,7 +2,8 @@
 //!
 //! Доменный/прикладной слой (контракт для CLI-обёртки):
 //!
-//! * [`tokenize`] — лексер: числа, операторы `+ - * / % ^`, скобки;
+//! * [`tokenize`] — лексер: целые числа с необязательным `_` между цифрами (`1_000`),
+//!   операторы `+ - * / % ^ **` (`**` — синоним `^`), скобки;
 //! * [`parse`] — разбор в AST ([`Expr`], [`BinOp`], [`UnaryOp`]);
 //! * [`eval`] / [`apply`] — вычисление дерева и отдельного оператора;
 //! * [`evaluate`] — готовый сервис «строка → результат»;
@@ -37,6 +38,8 @@ pub fn placeholder() -> &'static str {
 /// ```
 /// assert_eq!(calk::evaluate("5 % 2"), Ok(1));
 /// assert_eq!(calk::evaluate("2 ^ 3"), Ok(8));
+/// assert_eq!(calk::evaluate("1_000"), Ok(1000));
+/// assert_eq!(calk::evaluate("2**10"), Ok(1024));
 /// assert_ne!(calk::evaluate("7 % 0").unwrap_err().exit_code(), 0);
 /// ```
 pub fn evaluate(input: &str) -> Result<i64, CalcError> {
@@ -62,10 +65,34 @@ mod tests {
         assert_eq!(evaluate("5 ^ 0"), Ok(1));
     }
 
+    /// Контракт ТЗ KAS-6356967E: литералы с подчёркиванием и оператор `**`.
+    #[test]
+    fn contract_examples_underscore_and_double_star() {
+        // AC-01, AC-02.
+        assert_eq!(evaluate("1_000"), Ok(1000));
+        assert_eq!(evaluate("100_000"), Ok(100000));
+        assert_eq!(evaluate("12_345_678"), Ok(12345678));
+        // AC-03, AC-04.
+        assert_eq!(evaluate("2**10"), Ok(1024));
+        assert_eq!(evaluate("3**2"), Ok(9));
+        // F-07: приоритет и правоассоциативность `**`.
+        assert_eq!(evaluate("2 + 3**2"), Ok(11));
+        assert_eq!(evaluate("2 * 3**2"), Ok(18));
+        assert_eq!(evaluate("2**3**2"), Ok(512));
+        // AC-05: старые выражения без изменений.
+        assert_eq!(evaluate("1000"), Ok(1000));
+        assert_eq!(evaluate("2 * 5"), Ok(10));
+        assert_eq!(evaluate("10 - 3"), Ok(7));
+        assert_eq!(evaluate("100 / 2"), Ok(50));
+    }
+
     /// Контракт ТЗ: ошибочные выражения дают ненулевой код возврата.
     #[test]
     fn contract_errors_have_non_zero_exit_codes() {
-        for input in ["7 % 0", "5 ^ -1", "0 ^ -1", "", "1.5 ^ 2", "0 %"] {
+        for input in [
+            "7 % 0", "5 ^ -1", "0 ^ -1", "", "1.5 ^ 2", "0 %",
+            "_1", "1_", "1__000", "2**", "**2",
+        ] {
             let error = evaluate(input).expect_err("ожидалась ошибка для {input:?}");
             assert_ne!(error.exit_code(), 0, "нулевой код возврата у {error}");
         }
