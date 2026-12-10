@@ -5,11 +5,13 @@
 //! ```text
 //! expression := unary (binary_op unary)*      // приоритет оператора см. BinOp::precedence
 //! unary      := ('+' | '-') unary | power
-//! power      := atom ('^' unary)?             // правоассоциативно: 2 ^ 3 ^ 2 == 2 ^ (3 ^ 2)
-//! atom       := NUMBER | '(' expression ')'
+//! power      := atom (('^' | '**') unary)?    // правоассоциативно: 2 ** 3 ** 2 == 2 ** (3 ** 2)
+//! atom       := NUMBER | '(' expression ')'   // NUMBER — целое, допустимы «1_000» == 1000
 //! ```
 //!
-//! Незавершённые выражения (`0 %`, `1 ^`, `% 2`, `^ 2`) и лишний хвост (`1 2`, `1)`) —
+//! `**` — синоним `^`: оба варианта собираются в один узел [`BinOp::Pow`] с одинаковыми
+//! приоритетом и ассоциативностью.
+//! Незавершённые выражения (`0 %`, `1 ^`, `2**`, `**2`, `% 2`, `^ 2`) и лишний хвост (`1 2`, `1)`) —
 //! [`CalcError::Syntax`]; пустой ввод — [`CalcError::EmptyExpression`].
 
 use crate::ast::{BinOp, Expr, UnaryOp};
@@ -61,7 +63,7 @@ impl Parser {
             Token::Star => Some(BinOp::Mul),
             Token::Slash => Some(BinOp::Div),
             Token::Percent => Some(BinOp::Rem),
-            Token::Caret => Some(BinOp::Pow),
+            Token::Caret | Token::StarStar => Some(BinOp::Pow),
             _ => None,
         }
     }
@@ -75,7 +77,7 @@ impl Parser {
                 break;
             }
             self.pos += 1;
-            // Правоассоциативный оператор (`^`) принимает тот же уровень, левые — следующий.
+            // Правоассоциативный оператор (`^`/`**`) принимает тот же уровень, левые — следующий.
             let next_min_precedence = if op.is_right_associative() {
                 op.precedence()
             } else {
@@ -105,10 +107,12 @@ impl Parser {
         })
     }
 
-    /// Основание степени — унарный операнд; показатель может быть со знаком (`5 ^ -1`).
+    /// Основание степени — атом; показатель может быть со знаком (`5 ^ -1`, `5 ** -1`).
+    /// Правоассоциативность обеспечивает рекурсия через `parse_unary` → `parse_power`.
+    /// `**` — синоним `^`: оба варианта собираются в один узел [`BinOp::Pow`].
     fn parse_power(&mut self) -> Result<Expr, CalcError> {
         let base = self.parse_atom()?;
-        if !matches!(self.peek(), Some(Token::Caret)) {
+        if !matches!(self.peek(), Some(Token::Caret | Token::StarStar)) {
             return Ok(base);
         }
         self.pos += 1;
@@ -172,6 +176,93 @@ mod tests {
     #[test]
     fn parses_power_as_binary_node() {
         assert_eq!(parse("2 ^ 3").unwrap(), binary(2, BinOp::Pow, 3));
+    }
+
+    /// F-02: `**` — синоним `^`, собирается в тот же узел `BinOp::Pow`.
+    #[test]
+    fn double_star_is_synonym_of_caret() {
+        assert_eq!(parse("2**10").unwrap(), binary(2, BinOp::Pow, 10));
+        assert_eq!(parse("3 ** 2").unwrap(), binary(3, BinOp::Pow, 2));
+        // Одинаковый AST с `^` для той же операции.
+        assert_eq!(parse("2**3").unwrap(), parse("2 ^ 3").unwrap());
+    }
+
+    /// F-07: приоритет `**` выше `+ - * /`, правоассоциативность как у `^`.
+    #[test]
+    fn double_star_precedence_and_associativity() {
+        // 2 + 3**2  ==>  2 + (3 ** 2)
+        assert_eq!(
+            parse("2 + 3**2").unwrap(),
+            Expr::Binary {
+                left: Box::new(Expr::Number(2)),
+                op: BinOp::Add,
+                right: Box::new(binary(3, BinOp::Pow, 2)),
+            }
+        );
+        // 2 * 3**2  ==>  2 * (3 ** 2)
+        assert_eq!(
+            parse("2 * 3**2").unwrap(),
+            Expr::Binary {
+                left: Box::new(Expr::Number(2)),
+                op: BinOp::Mul,
+                right: Box::new(binary(3, BinOp::Pow, 2)),
+            }
+        );
+        // 2**3**2  ==>  2 ** (3 ** 2)
+        assert_eq!(
+            parse("2**3**2").unwrap(),
+            Expr::Binary {
+                left: Box::new(Expr::Number(2)),
+                op: BinOp::Pow,
+                right: Box::new(binary(3, BinOp::Pow, 2)),
+            }
+        );
+        // Смешанные записи `^`/`**` правоассоциативны вместе: 2**3^2 == 2**(3^2).
+        assert_eq!(parse("2**3^2").unwrap(), parse("2**(3^2)").unwrap());
+    }
+
+    /// F-08 (спорные случаи, поведение = конвенции `^`): `-2**2 == -(2**2)`,
+    /// отрицательное основание требует скобок, знак допустим в показателе.
+    #[test]
+    fn double_star_matches_power_unary_conventions() {
+        assert_eq!(
+            parse("-2**2").unwrap(),
+            Expr::Unary {
+                op: UnaryOp::Neg,
+                operand: Box::new(binary(2, BinOp::Pow, 2)),
+            }
+        );
+        assert_eq!(
+            parse("(-2)**2").unwrap(),
+            Expr::Binary {
+                left: Box::new(negative(2)),
+                op: BinOp::Pow,
+                right: Box::new(Expr::Number(2)),
+            }
+        );
+        assert_eq!(
+            parse("2**-1").unwrap(),
+            Expr::Binary {
+                left: Box::new(Expr::Number(2)),
+                op: BinOp::Pow,
+                right: Box::new(negative(1)),
+            }
+        );
+    }
+
+    /// F-01: литерал с подчёркиванием попадает в AST уже нормализованным числом.
+    #[test]
+    fn parses_underscore_literals() {
+        assert_eq!(parse("1_000 + 1").unwrap(), binary(1000, BinOp::Add, 1));
+        assert_eq!(parse("100_000").unwrap(), Expr::Number(100_000));
+        assert_eq!(
+            parse("2 ** 1_0").unwrap(),
+            Expr::Binary {
+                left: Box::new(Expr::Number(2)),
+                op: BinOp::Pow,
+                right: Box::new(Expr::Number(10)),
+            }
+        );
     }
 
     #[test]
@@ -291,7 +382,10 @@ mod tests {
 
     #[test]
     fn incomplete_expressions_with_new_operators_are_syntax_errors() {
-        for input in ["%", "^", "0 %", "1 ^", "% 2", "^ 2", "1 % ", "1 % )", "2 ^ ^ 3"] {
+        for input in [
+            "%", "^", "0 %", "1 ^", "% 2", "^ 2", "1 % ", "1 % )", "2 ^ ^ 3",
+            "**", "2**", "**2", "2 ** * 3", "1 ** )", "2**3**",
+        ] {
             let error = parse(input).expect_err("ожидалась ошибка для {input:?}");
             assert!(
                 matches!(error, CalcError::Syntax(_)),
