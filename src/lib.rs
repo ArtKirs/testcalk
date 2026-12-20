@@ -7,17 +7,22 @@
 //! * [`parse`] — разбор в AST ([`Expr`], [`BinOp`], [`UnaryOp`]);
 //! * [`eval`] / [`apply`] — вычисление дерева и отдельного оператора;
 //! * [`evaluate`] — готовый сервис «строка → результат»;
+//! * [`Calculator`] — сессия вычислений с состоянием и сбросом [`Calculator::reset`]
+//!   (черновик KAS-D6C456E7: ТЗ нечитаем, требования не подтверждены Оператором,
+//!   см. `README.md`, секция «Сброс состояния»);
 //! * [`CalcError`] — ошибки с контрактом кодов возврата ([`CalcError::exit_code`]).
 //!
 //! Синтаксис, приоритеты и таблица операторов зафиксированы в `README.md`.
 
 pub mod ast;
+pub mod calculator;
 pub mod error;
 pub mod eval;
 pub mod parser;
 pub mod token;
 
 pub use ast::{BinOp, Expr, UnaryOp};
+pub use calculator::Calculator;
 pub use error::CalcError;
 pub use eval::{apply, eval};
 pub use parser::parse;
@@ -96,5 +101,26 @@ mod tests {
             let error = evaluate(input).expect_err("ожидалась ошибка для {input:?}");
             assert_ne!(error.exit_code(), 0, "нулевой код возврата у {error}");
         }
+    }
+
+    /// Черновик контракта ТЗ KAS-D6C456E7 («Сброс в calk», ТЗ не читается — уточнить):
+    /// сброс очищает состояние сессии, идемпотентен, не ломает ядро.
+    #[test]
+    fn contract_reset_clears_session_state() {
+        let mut calculator = Calculator::new();
+        assert!(calculator.is_empty());
+        assert_eq!(calculator.evaluate("2 ^ 3"), Ok(8));
+        assert_eq!(calculator.evaluate("5 % 2"), Ok(1));
+        assert_eq!(calculator.last_result(), Some(1));
+
+        assert!(calculator.reset(), "сброс непустой сессии возвращает true");
+        assert!(calculator.is_empty());
+        assert_eq!(calculator.last_result(), None);
+        assert_eq!(calculator.history(), &[][..]);
+
+        assert!(!calculator.reset(), "повторный сброс — no-op без ошибки");
+        // после сброса выражения считаются как раньше (ядро не затронуто)
+        assert_eq!(calculator.evaluate("2 ^ 3"), Ok(8));
+        assert_eq!(evaluate("2 ^ 3"), Ok(8));
     }
 }
