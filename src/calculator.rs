@@ -194,4 +194,21 @@ mod tests {
         assert_eq!(calc.last_result(), Some(6));
         assert_eq!(calc.history(), &[6][..]);
     }
+
+    /// Черновой контракт (подтвердить Оператору): статус `true` возвращается ровно на
+    /// переходе «непустое → пустое»; циклы «накопление → сброс» эквивалентны, сброшенная
+    /// сессия неразличима со свежей (`new` == `default`, следов между циклами нет).
+    #[test]
+    fn reset_status_marks_only_non_empty_to_empty_transitions() {
+        let mut calc = Calculator::default();
+        assert_eq!(calc, Calculator::new(), "свежая сессия и default неразличимы");
+        for round in 0..3 {
+            assert!(!calc.reset(), "пустая сессия в цикле {round} уже сброшена — false");
+            calc.evaluate("2 ^ 3").unwrap();
+            calc.evaluate("5 % 2").unwrap();
+            assert_eq!(calc.history(), &[8, 1][..], "в цикле {round} история накоплена");
+            assert!(calc.reset(), "непустая сессия в цикле {round} — true");
+            assert_eq!(calc, Calculator::default(), "после сброса в цикле {round} следов нет");
+        }
+    }
 }
