@@ -264,8 +264,19 @@ cargo test
 ошибки использования (нет аргумента / лишний аргумент, код 1) и совпадение кода возврата
 процесса с классом `CalcError` (коды 2–8). Черновой контракт сброса KAS-D6C456E7
 (`Calculator::reset`: очистка состояния, идемпотентность, неизменность CLI) закреплён в
-`tests/reset.rs` и unit-тестах `src/calculator.rs` — до решения HITL#1 это фиксация
-предположения, а не подтверждённые приемочные критерии.
+`tests/reset.rs`, `tests/acceptance_d6c456e7_reset_pending.rs`,
+`tests/acceptance_d6c456e7_reset_draft_boundaries.rs`,
+`tests/acceptance_d6c456e7_reset_surface_guards.rs`,
+`tests/acceptance_d6c456e7_reset_unconfirmed_surface.rs`,
+`tests/acceptance_d6c456e7_reset_api_freeze.rs` и unit-тестах `src/calculator.rs` — до решения
+HITL#1 это фиксация предположения, а не подтверждённые приемочные критерии.
+
+Примечание окружения: в песочнице пайплайна отсутствуют линковщик (`cc`, `gcc`, `clang` не
+найдены) и `std` для `x86_64-unknown-linux-musl`, поэтому `cargo test` / `cargo build` падают
+на стадии **линковки** (`error: linker cc not found`) у всех целей сразу — это ограничение
+среды, а не дефект кода. Проверка корректности типов и контрактов в такой среде —
+`cargo check --workspace --all-targets` (проходит без ошибок и предупреждений); запуск
+тестов требует окружения с линковщиком.
 
 ## Открытые вопросы (подтвердить у Оператора)
 
