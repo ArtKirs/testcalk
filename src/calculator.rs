@@ -14,7 +14,10 @@
 //! * ошибка вычисления состояние не меняет (оператор или невалидная лексема —
 //!   сессия остаётся прежней);
 //! * CLI-контракт не затронут: `calk` по-прежнему принимает ровно одно выражение,
-//!   команд/флагов сброса не добавлялось — внешний интерфейс сброса не подтверждён.
+//!   команд/флагов сброса не добавлялось — внешний интерфейс сброса не подтверждён;
+//! * аудит/журнал сброса не ведётся: ТЗ упоминает аудит как возможную зону влияния, но
+//!   поле-накопитель в сессии либо внешнее хранилище расширили бы неподтверждённый
+//!   объект сброса (C2) — это решение Оператора на HITL#1, а не допущение кода.
 //!
 //! Экспорт: [`crate::Calculator`].
 
@@ -210,5 +213,104 @@ mod tests {
             assert!(calc.reset(), "непустая сессия в цикле {round} — true");
             assert_eq!(calc, Calculator::default(), "после сброса в цикле {round} следов нет");
         }
+    }
+
+    /// Граница черновика (C2: область сброса не подтверждена): состояние сессий не разделяется —
+    /// сброс одной сессии не виден другим, в том числе при конкурентном вызове. Требование к
+    /// параллельным сбросам ТЗ не задано; тест фиксирует только отсутствие скрытого общего
+    /// состояния (единый «последний результат» на все сессии был бы реализацией
+    /// неподтверждённой семантики).
+    #[test]
+    fn reset_of_one_session_is_invisible_to_others_across_threads() {
+        let mut left = Calculator::new();
+        let mut right = Calculator::new();
+        assert_eq!(left.evaluate("2 ^ 3"), Ok(8));
+        assert_eq!(right.evaluate("5 % 2"), Ok(1));
+
+        let (left_state, right_state) = std::thread::scope(|scope| {
+            let left_session = scope.spawn(move || {
+                assert!(left.reset(), "сброс непустой сессии — true");
+                assert!(!left.reset(), "повторный сброс своей сессии — no-op");
+                (left.last_result(), left.history().to_vec())
+            });
+            let right_session = scope.spawn(move || {
+                let again = right.evaluate("6 * 7");
+                (again, right.last_result(), right.history().to_vec())
+            });
+            (
+                left_session.join().expect("сброс не паникует"),
+                right_session.join().expect("вычисление не паникует"),
+            )
+        });
+
+        assert_eq!(left_state, (None, Vec::<i64>::new()), "сброшенная сессия без следов");
+        assert_eq!(
+            right_state,
+            (Ok(42), Some(42), vec![1, 42]),
+            "чужая сессия не затронута чужим сбросом"
+        );
+    }
+
+    /// Сессия, в которой были только ошибки вычисления, остаётся пустой: её сброс — no-op
+    /// со статусом `false` и без следов (ошибки не создают сбрасываемого объекта).
+    #[test]
+    fn reset_of_error_only_session_reports_noop() {
+        let mut calc = Calculator::new();
+        for expression in ["7 % 0", "5 ^ -1", "1.5", "", "2**", "(1 + 2"] {
+            assert!(calc.evaluate(expression).is_err(), "ожидалась ошибка {expression:?}");
+        }
+        assert!(calc.is_empty(), "ошибки не создают состояния сессии");
+        assert!(!calc.reset(), "сбрасывать нечего — статус false");
+        assert_eq!(calc, Calculator::default(), "за сбросом ошибочной сессии нет следов");
+    }
+
+    /// Подтверждённое ядро не зависит от вызовов черновой сброса: снимок исходов публичного
+    /// API побайтово совпадает до и после серии «накопление → сброс» (у сброса нет побочных
+    /// эффектов в лексике/разборе/вычислении).
+    #[test]
+    fn core_outcomes_are_stable_across_resets() {
+        let expressions = [
+            "5 % 2",
+            "2 ^ 3",
+            "1_000 + 1",
+            "2**10",
+            "(-2) ^ 3",
+            "7 % 0",
+            "5 ^ -1",
+            "1.5",
+            "2**",
+            "",
+            "   ",
+        ];
+        let snapshot = || -> Vec<String> {
+            expressions
+                .iter()
+                .map(|expression| format!("{:?}", crate::evaluate(expression)))
+                .collect()
+        };
+
+        let before = snapshot();
+        let mut calc = Calculator::new();
+        for round in 0..3 {
+            assert!(calc.evaluate("2 ^ 10").is_ok(), "цикл {round}");
+            assert!(calc.reset(), "цикл {round}: непустая сессия сбрасывается");
+            assert!(!calc.reset(), "цикл {round}: повторный сброс — no-op");
+        }
+        assert_eq!(before, snapshot(), "исходы ядра разошлись после черновых сбросов");
+    }
+
+    /// Клон сессии — снимок по значению: последующий сброс оригинала его не меняет
+    /// (общих данных между копиями нет, отменяющий «undo»-сценарий через клон не завязан
+    /// на неподтверждённое общее состояние).
+    #[test]
+    fn cloned_snapshot_is_independent_of_later_reset() {
+        let mut calc = Calculator::new();
+        assert_eq!(calc.evaluate("40 + 2"), Ok(42));
+        let snapshot = calc.clone();
+
+        assert!(calc.reset());
+        assert!(calc.is_empty(), "оригинал сброшен");
+        assert_eq!(snapshot.last_result(), Some(42), "клон не затронут сбросом");
+        assert_eq!(snapshot.history(), &[42][..], "клон сохранил историю");
     }
 }
