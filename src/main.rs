@@ -10,6 +10,7 @@
 //! | Стандартный вывод результата    | целое число в `stdout`, код возврата `0`                  |
 //! | Стандартный вывод ошибок        | сообщение с префиксом `calk: ` в `stderr`                 |
 //! | Индикатор ненулевого кода       | [`CalcError::exit_code`] (аргументы — [`USAGE_EXIT_CODE`]) |
+//! | Неразборимые байты argv         | `args_os` → U+FFFD → штатная ошибка класса, без паники    |
 //!
 //! Бизнес-логика здесь отсутствует: выбор команды, лексика, разбор, вычисление и классы ошибок —
 //! только через публичный API [`calk::dispatch`] (реестр — [`calk::Command`]). Способ вызова,
@@ -21,7 +22,15 @@ use std::process::ExitCode;
 use calk::{dispatch, CalcError, USAGE_EXIT_CODE};
 
 fn main() -> ExitCode {
-    run(std::env::args().skip(1))
+    // `args_os` + `to_string_lossy` — страховка presentation-слоя: ядро `dispatch` принимает
+    // строки, а `std::env::args()` паникует на не-UTF-8 аргументы argv (допустимы в Linux).
+    // Битые байты становятся U+FFFD и штатно завершаются ошибкой разбора/использования
+    // (ненулевой код класса) вместо паники с кодом 101 (контракт README «Ошибки и коды»).
+    run(
+        std::env::args_os()
+            .skip(1)
+            .map(|argument| argument.to_string_lossy().into_owned()),
+    )
 }
 
 /// Сценарии CLI-экрана: аргументы → команда → результат в stdout или ошибка в stderr.
@@ -163,5 +172,14 @@ mod tests {
         assert_eq!(run(args(&["2 ** 10"])), ExitCode::SUCCESS);
         assert_eq!(run(args(&["7 % 0"])), ExitCode::from(6));
         assert_eq!(run(args(&["pow 2 10 extra"])), ExitCode::from(USAGE_EXIT_CODE));
+    }
+
+    /// Устойчивость экрана к «битому» argv: неразборимые байты доходят до `run` как U+FFFD
+    /// (страховка в `main`) и завершаются штатным кодом класса разбора, а не паникой (101).
+    #[test]
+    fn undecodable_arguments_map_to_parse_error_code() {
+        let invalid = ExitCode::from(CalcError::InvalidNumber(String::new()).exit_code());
+        assert_eq!(run(args(&["pow", "\u{FFFD}", "2"])), invalid, "режим команды");
+        assert_eq!(run(args(&["\u{FFFD}"])), invalid, "режим выражения");
     }
 }

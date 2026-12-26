@@ -252,3 +252,37 @@ fn cli_pow_registration_keeps_expression_contract() {
     assert_eq!(stdout, "");
     assert_eq!(code, i32::from(CalcError::InvalidNumber(String::new()).exit_code()), "stderr: {stderr}");
 }
+
+/// Экран переживает не-UTF-8 аргументы argv (в Linux они допустимы): presentation-слой
+/// конвертирует их lossy-способом, и бинар отвечает штатным кодом класса разбора —
+/// не паникой (`main` через `std::env::args()` падал с кодом 101 до страховки в `main.rs`).
+#[cfg(unix)]
+#[test]
+fn cli_pow_non_utf8_arguments_report_error_without_panic() {
+    use std::ffi::OsStr;
+    use std::os::unix::ffi::OsStrExt;
+
+    let invalid_operand = OsStr::from_bytes(&[0xFF, 0xFE]);
+    for arguments in [
+        vec![invalid_operand],
+        vec![OsStr::new("pow"), invalid_operand, OsStr::new("2")],
+        vec![OsStr::new("pow"), OsStr::new("2"), invalid_operand],
+    ] {
+        let output = Command::new(env!("CARGO_BIN_EXE_calk"))
+            .args(&arguments)
+            .output()
+            .expect("не удалось запустить бинар calk");
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        // паника — код 101; сигнал (убийство процесса) — None; нужен штатный код класса.
+        assert_eq!(
+            output.status.code(),
+            Some(i32::from(CalcError::InvalidNumber(String::new()).exit_code())),
+            "для {arguments:?}: ожидался код разбора (3), stderr: {stderr}"
+        );
+        assert!(
+            !stderr.to_lowercase().contains("panicked"),
+            "для {arguments:?}: stderr содержит панику: {stderr}"
+        );
+        assert_eq!(String::from_utf8_lossy(&output.stdout), "", "для {arguments:?}");
+    }
+}
