@@ -24,6 +24,12 @@ pub enum CalcError {
     NegativeExponent(i64),
     /// Результат (или показатель степени) вне диапазона `i64`.
     Overflow,
+    /// Неверное количество (или форма) аргументов CLI-команды — ошибка использования.
+    ///
+    /// Готовая подсказка хранится в поле; сообщение печатается с префиксом `usage:`, а код
+    /// возврата совпадает с [`USAGE_EXIT_CODE`](crate::USAGE_EXIT_CODE) — вызов без аргумента и
+    /// лишний аргумент относятся к тому же классу.
+    Usage(String),
 }
 
 impl CalcError {
@@ -37,6 +43,8 @@ impl CalcError {
             CalcError::RemainderByZero => 6,
             CalcError::NegativeExponent(_) => 7,
             CalcError::Overflow => 8,
+            // Тот же код, что у CLI-ошибки вызова (контракт README: код 1).
+            CalcError::Usage(_) => crate::USAGE_EXIT_CODE,
         }
     }
 }
@@ -53,6 +61,8 @@ impl fmt::Display for CalcError {
                 write!(f, "отрицательный показатель степени: {exponent}")
             }
             CalcError::Overflow => write!(f, "результат вне диапазона i64"),
+            // Текст начинается с `usage:` — контракт CLI (подсказка в stderr) это ожидает.
+            CalcError::Usage(hint) => write!(f, "usage: {hint}"),
         }
     }
 }
@@ -74,6 +84,7 @@ mod tests {
             CalcError::RemainderByZero,
             CalcError::NegativeExponent(-1),
             CalcError::Overflow,
+            CalcError::Usage("calk pow <a> <b>".to_owned()),
         ];
         for error in errors {
             assert_ne!(error.exit_code(), 0, "нулевой код возврата у {error}");
@@ -91,6 +102,7 @@ mod tests {
             CalcError::RemainderByZero,
             CalcError::NegativeExponent(-2),
             CalcError::Overflow,
+            CalcError::Usage("calk pow <a> <b>".to_owned()),
         ]
         .iter()
         .map(CalcError::exit_code)
@@ -109,5 +121,18 @@ mod tests {
             CalcError::RemainderByZero.to_string(),
             "остаток от деления на ноль"
         );
+    }
+
+    /// Класс `Usage` — ошибка использования CLI: код [`USAGE_EXIT_CODE`] и текст с `usage:`.
+    #[test]
+    fn usage_error_follows_cli_usage_contract() {
+        let error = CalcError::Usage("calk pow <a> <b>".to_owned());
+        assert_eq!(error.exit_code(), crate::USAGE_EXIT_CODE);
+        assert_ne!(error.exit_code(), 0);
+        assert_eq!(error.to_string(), "usage: calk pow <a> <b>");
+
+        // текст не смешивается с сообщениями других классов
+        assert_ne!(error.to_string(), CalcError::Overflow.to_string());
+        assert_ne!(error.to_string(), CalcError::Syntax(String::new()).to_string());
     }
 }
