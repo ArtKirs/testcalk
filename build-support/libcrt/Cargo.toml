@@ -1,0 +1,12 @@
+[workspace]
+
+[package]
+name = "rustc-start-crt"
+version = "0.1.0"
+edition = "2021"
+description = "Точка входа _start для линковки calk без libc6-dev (обход дефекта песочницы KASAB-HITL)"
+
+[lib]
+name = "rustc_start_crt"
+path = "src/lib.rs"
+crate-type = ["staticlib"]

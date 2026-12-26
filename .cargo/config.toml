@@ -1,0 +1,39 @@
+# Обход дефекта песочницы KASAB-HITL (FAIL feedback итерации 1, KAS-CCEC0412).
+#
+# В контейнере нет C-тулчейна (`cc`, libc6-dev): `cargo test` падал на этапе
+# линковки со звуком «error: linker `cc` not found». Здесь линковка ставится
+# напрямую через `rust-lld` из sysroot активного rustup-тулчейна (cargo добавляет
+# `.../lib/rustlib/<host>/bin` в PATH линкера). Без драйвера gcc не появляются:
+#
+#  * `-lc -lm ...` → `build-support/linker-shim/*.so`: linker-скрипты GNU формата
+#    `GROUP ( /usr/lib/x86_64-linux-gnu/libc.so.6 )`; DT_SONAME берётся из
+#    настоящего файла, поэтому рантайм-линковка бинаря не меняется;
+#  * точка входа `_start` (Scrt1.o отсутствует в образе) → статическая
+#    библиотека `build-support/libcrt` (исходник и собранный `.a` в репозитории);
+#  * PT_INTERP → `--dynamic-linker /lib64/ld-linux-x86-64.so.2`.
+#
+# Секция действует только для x86_64-unknown-linux-gnu. На машине со штатным cc
+# достаточно задать CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_LINKER=cc — линковка
+# вернётся к штатному драйверу (dup `_start` не грозит: rustc тогда не передаёт
+# `-flavor gnu`, но и `-C link-arg` из rustflags остаются; при наличии системных
+# crt-объектов `.a` остаётся неиспользованным участником группы — см. README).
+#
+# `[build] rustdocflags` дублирует те же флаги для doctest-компиляций: cargo
+# даёт rustdoc линкер из target-секции, но НЕ передаёт ей target-rustflags,
+# поэтому без этого doctest'и падали на «unable to find library -lc».
+[target.x86_64-unknown-linux-gnu]
+linker = "rust-lld"
+rustflags = [
+    "-L", "/app/data/testcalk/worktrees/KAS-CCEC0412/build-support/linker-shim",
+    "-C", "link-arg=/app/data/testcalk/worktrees/KAS-CCEC0412/build-support/libcrt/target/release/librustc_start_crt.a",
+    "-C", "link-arg=--dynamic-linker",
+    "-C", "link-arg=/lib64/ld-linux-x86-64.so.2",
+]
+
+[build]
+rustdocflags = [
+    "-L", "/app/data/testcalk/worktrees/KAS-CCEC0412/build-support/linker-shim",
+    "-C", "link-arg=/app/data/testcalk/worktrees/KAS-CCEC0412/build-support/libcrt/target/release/librustc_start_crt.a",
+    "-C", "link-arg=--dynamic-linker",
+    "-C", "link-arg=/lib64/ld-linux-x86-64.so.2",
+]

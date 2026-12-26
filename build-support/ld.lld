@@ -1,0 +1,17 @@
+#!/bin/sh
+# Ручной линкер-враппер (не подключён в сборке — резерв).
+#
+# Штатный механизм обхода отсутствия `cc` в песочнице KASAB-HITL описан в
+# `.cargo/config.toml` (linker = "rust-lld" + rustflags) и не требует исполнения
+# этого файла. Скрипт оставлен как справка по диагностике: его можно вызвать
+# вручную (при наличии прав на исполнение, которых в песочнице нет):
+#
+#   sh build-support/ld.lld <аргументы линковки от rustc>
+#
+# Логика эквивалентна rustflags из config.toml: rust-lld из sysroot, shim-каталог
+# dev-симлинков (`build-support/linker-shim`), `_start`-архив
+# (`build-support/libcrt`), PT_INTERP.
+#
+# Этот файл НЕ является частью фичи `pow` (см. feedback итерации 1, KAS-CCEC0412).
+echo "build-support/ld.lld: справочный скрипт; сборка использует .cargo/config.toml" >&2
+exit 1
