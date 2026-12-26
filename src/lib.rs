@@ -109,6 +109,15 @@ mod tests {
         assert_eq!(pow(10, 19), Err(CalcError::Overflow));
         assert_eq!(pow(i64::MAX, 2), Err(CalcError::Overflow));
 
+        // Граничный случай ТЗ: огромный показатель при основаниях `0`, `1`, `-1` даёт точное
+        // значение (результат помещается в i64), а не ложное переполнение.
+        assert_eq!(pow(0, 4294967296), Ok(0));
+        assert_eq!(pow(1, i64::MAX), Ok(1));
+        assert_eq!(pow(-1, i64::MAX), Ok(-1));
+        assert_eq!(dispatch(["pow", "0", "4294967296"]), Ok(0));
+        assert_eq!(dispatch(["pow", "-1", "9223372036854775807"]), Ok(-1));
+        assert_eq!(dispatch(["pow", "2", "9223372036854775807"]), Err(CalcError::Overflow));
+
         // Команда: успешный разбор и вычисление, ошибка разбора, ошибка использования.
         assert_eq!(dispatch(["pow", "2", "10"]), Ok(1024));
         assert_eq!(dispatch(["pow 2 10"]), Ok(1024), "строка команды одним аргументом");

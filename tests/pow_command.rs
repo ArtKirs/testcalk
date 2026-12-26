@@ -78,6 +78,39 @@ fn cli_pow_conventions_print_success() {
     }
 }
 
+/// Граничный случай ТЗ KAS-CCEC0412 на реальном бинаре: огромный показатель при основаниях
+/// `0`, `1`, `-1` — точное значение и код `0` (ложного переполнения нет), а `|base| >= 2`
+/// с таким показателем остаётся `Overflow` (код `8`). Экран не зависает и не паникует.
+#[test]
+fn cli_pow_huge_exponent_has_no_false_overflow() {
+    for (arguments, expected) in [
+        (vec!["pow", "0", "4294967296"], "0"),
+        (vec!["pow", "1", "9223372036854775807"], "1"),
+        (vec!["pow", "-1", "9223372036854775807"], "-1"),
+        (vec!["pow", "-1", "9223372036854775806"], "1"),
+    ] {
+        let (stdout, stderr, code) = run(&arguments);
+        assert_eq!(code, 0, "для {arguments:?}, stderr: {stderr}");
+        assert_eq!(stdout, expected, "для {arguments:?}");
+        assert_eq!(stderr, "", "для {arguments:?}");
+    }
+
+    for arguments in [
+        vec!["pow", "2", "4294967296"],
+        vec!["pow", "2", "9223372036854775807"],
+        vec!["pow", "-2", "9223372036854775807"],
+    ] {
+        let (stdout, stderr, code) = run(&arguments);
+        assert_eq!(
+            code,
+            i32::from(CalcError::Overflow.exit_code()),
+            "для {arguments:?}, stderr: {stderr}"
+        );
+        assert_ne!(code, 101, "для {arguments:?}: паника вместо ошибки");
+        assert_eq!(stdout, "", "для {arguments:?}");
+    }
+}
+
 /// Задокументированное отличие экрана (README): операнд команды принимает значение `i64::MIN`
 /// (`pow -9223372036854775808 1` → то же число в `stdout`, код `0`), тогда как в режиме
 /// выражения та же запись — `InvalidNumber` (код `3`): экран различает эти состояния.
