@@ -60,6 +60,44 @@ fn cli_pow_zero_result_is_success() {
     assert_eq!(stderr, "");
 }
 
+/// Документированные состояния экрана (README, «Команда `pow a b`»): конвенции
+/// `0^0 == 1`, `a^0 == 1`, `a^1 == a` и необязательный ведущий `+` операнда печатают `1`/`a`
+/// как успех (код `0`, пустой `stderr`) — на реальном бинаре, а не только на уровне `dispatch`.
+#[test]
+fn cli_pow_conventions_print_success() {
+    for (arguments, expected) in [
+        (vec!["pow", "0", "0"], "1"),
+        (vec!["pow", "7", "0"], "1"),
+        (vec!["pow", "5", "1"], "5"),
+        (vec!["pow", "+3", "2"], "9"),
+    ] {
+        let (stdout, stderr, code) = run(&arguments);
+        assert_eq!(code, 0, "для {arguments:?}, stderr: {stderr}");
+        assert_eq!(stdout, expected, "для {arguments:?}");
+        assert_eq!(stderr, "", "для {arguments:?}");
+    }
+}
+
+/// Задокументированное отличие экрана (README): операнд команды принимает значение `i64::MIN`
+/// (`pow -9223372036854775808 1` → то же число в `stdout`, код `0`), тогда как в режиме
+/// выражения та же запись — `InvalidNumber` (код `3`): экран различает эти состояния.
+#[test]
+fn cli_pow_i64_min_operand_is_command_only() {
+    let (stdout, stderr, code) = run(&["pow", "-9223372036854775808", "1"]);
+    assert_eq!(code, 0, "stderr: {stderr}");
+    assert_eq!(stdout, "-9223372036854775808");
+    assert_eq!(stderr, "");
+
+    let (stdout, stderr, code) = run(&["-9223372036854775808 ^ 1"]);
+    assert_eq!(stdout, "");
+    assert_eq!(
+        code,
+        i32::from(CalcError::InvalidNumber(String::new()).exit_code()),
+        "stderr: {stderr}"
+    );
+    assert!(stderr.contains("невалидное число"), "stderr: {stderr}");
+}
+
 /// Экран отделяет команду от выражения: `pow` с подчёркиванием в операндах работает
 /// так же, как литералы в выражениях, и значение совпадает с API-контрактом.
 #[test]
